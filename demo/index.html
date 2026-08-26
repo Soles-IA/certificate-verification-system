@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Certificate Registry - Web3 Demo</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/ethers/6.14.0/ethers.umd.min.js"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 720px; margin: 40px auto; padding: 0 20px; color: #1a1a2e; }
+    h1 { color: #16213e; }
+    .card { border: 1px solid #ddd; border-radius: 10px; padding: 20px; margin: 16px 0; }
+    input { width: 100%; padding: 8px; margin: 6px 0; box-sizing: border-box; border: 1px solid #ccc; border-radius: 6px; }
+    button { background: #16213e; color: white; border: none; padding: 10px 18px; border-radius: 6px; cursor: pointer; font-size: 14px; }
+    button:hover { background: #0f3460; }
+    .status { padding: 10px; border-radius: 6px; margin: 10px 0; font-size: 14px; }
+    .ok { background: #e6f7e6; color: #1a7a1a; }
+    .err { background: #fce6e6; color: #a11a1a; }
+    .muted { color: #666; font-size: 13px; }
+    pre { background: #f5f5f7; padding: 12px; border-radius: 6px; overflow-x: auto; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <h1>🎓 Certificate Registry</h1>
+  <p class="muted">Web3 demo — connect a wallet, issue a certificate on-chain, and verify it. Metadata lives on IPFS; only the CID is stored on-chain.</p>
+
+  <div class="card">
+    <button id="connectBtn">Connect Wallet</button>
+    <div id="walletStatus" class="muted"></div>
+  </div>
+
+  <div class="card">
+    <h3>Issue Certificate (admin only)</h3>
+    <input id="studentName" placeholder="Student name (e.g. Alice Johnson)" />
+    <input id="course" placeholder="Course (e.g. Blockchain Development)" />
+    <input id="ipfsCid" placeholder="IPFS CID (from Pinata upload)" />
+    <button id="issueBtn">Issue Certificate</button>
+    <div id="issueStatus"></div>
+  </div>
+
+  <div class="card">
+    <h3>Verify Certificate</h3>
+    <input id="verifyStudent" placeholder="Student name" />
+    <input id="verifyCourse" placeholder="Course" />
+    <button id="verifyBtn">Verify</button>
+    <div id="verifyStatus"></div>
+  </div>
+
+  <script type="module">
+    const CONTRACT_ADDRESS = "0x5FbDB2315678afecb367f032d93F642f64180aa3";
+    let abi, contract, signer;
+
+    // load ABI
+    abi = await fetch("./abi.json").then(r => r.json());
+
+    // build the same certificateId the same way the contract expects
+    function makeCertId(student, course) {
+      return ethers.keccak256(ethers.toUtf8Bytes(`${student}-${course}`.toLowerCase().replace(/\s+/g, "-")));
+    }
+
+    document.getElementById("connectBtn").onclick = async () => {
+      const st = document.getElementById("walletStatus");
+      if (!window.ethereum) { st.textContent = "MetaMask not found. Install it to use this demo."; return; }
+      try {
+        const provider = new ethers.BrowserProvider(window.ethereum);
+        await provider.send("eth_requestAccounts", []);
+        signer = await provider.getSigner();
+        contract = new ethers.Contract(CONTRACT_ADDRESS, abi, signer);
+        st.innerHTML = `Connected: <b>${await signer.getAddress()}</b>`;
+      } catch (e) { st.textContent = "Connection failed: " + e.message; }
+    };
+
+    document.getElementById("issueBtn").onclick = async () => {
+      const st = document.getElementById("issueStatus");
+      if (!contract) { st.className = "status err"; st.textContent = "Connect wallet first."; return; }
+      try {
+        const student = document.getElementById("studentName").value;
+        const course = document.getElementById("course").value;
+        const cid = document.getElementById("ipfsCid").value;
+        const certId = makeCertId(student, course);
+        st.className = "status"; st.textContent = "Sending transaction...";
+        const tx = await contract.issueCertificate(certId, student, course, cid);
+        await tx.wait();
+        st.className = "status ok"; st.innerHTML = `✓ Issued! Certificate ID:<br><pre>${certId}</pre>tx: ${tx.hash}`;
+      } catch (e) {
+        st.className = "status err"; st.textContent = "Failed: " + (e.reason || e.message);
+      }
+    };
+
+    document.getElementById("verifyBtn").onclick = async () => {
+      const st = document.getElementById("verifyStatus");
+      if (!contract) { st.className = "status err"; st.textContent = "Connect wallet first."; return; }
+      try {
+        const student = document.getElementById("verifyStudent").value;
+        const course = document.getElementById("verifyCourse").value;
+        const certId = makeCertId(student, course);
+        const [valid, name, crs, cid, issuedAt] = await contract.verifyCertificate(certId);
+        if (!valid) { st.className = "status err"; st.textContent = "✗ Not valid or not found."; return; }
+        st.className = "status ok";
+        st.innerHTML = `✓ Valid certificate<br>Student: <b>${name}</b><br>Course: ${crs}<br>Issued: ${new Date(Number(issuedAt)*1000).toLocaleString()}<br>Metadata: <a href="https://gateway.pinata.cloud/ipfs/${cid}" target="_blank">IPFS ${cid}</a>`;
+      } catch (e) {
+        st.className = "status err"; st.textContent = "Failed: " + (e.reason || e.message);
+      }
+    };
+  </script>
+</body>
+</html>
